@@ -480,8 +480,9 @@ svg.inl { width: 16px; height: 16px; vertical-align: -3px; }
   color: #fff; font-weight: 700; font-size: .85rem;
   background: rgba(20, 17, 58, .7); border: 1px solid var(--glass-line);
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  opacity: 0; pointer-events: none; transition: opacity .3s;
+  opacity: .45; transition: opacity .3s;
 }
+.exitfull:hover { opacity: 1; }
 .exitfull svg { width: 18px; height: 18px; }
 .app.immersive .exitfull { display: inline-flex; }
-.exitfull.show { opacity: 1; pointer-events: auto; }
+.exitfull.show { opacity: 1; }

@@ -320,7 +320,7 @@
   const ptrs = new Map();
   let G = null, lastTap = { t: 0, x: 0, y: 0 };
   stage.addEventListener("pointerdown", e => {
-    if (e.target.closest(".nav, .hint")) return;
+    if (e.target.closest(".nav, .hint, .exitfull, .badge")) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
     stage.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
