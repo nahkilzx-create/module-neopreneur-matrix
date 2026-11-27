@@ -424,12 +424,38 @@
     }
     lastTap = { t: now, x, y };
     showExit();
-    if (S.z > 1.01) return;
-    // edge taps flip immediately; centre taps wait for possible double-tap
     const bx = S.ox + bookShift(S.cur), bw = S.spread ? S.pw * 2 : S.pw;
     const rel = (x - bx) / bw;
+    // Two-page view: tapping a page focuses it (zooms so it reads like a single page);
+    // tapping again returns to the two-page spread.
+    if (S.spread) {
+      if (S.z > 1.01) { resetZoom(true); lastTap.t = 0; return; }
+      if (rel >= 0 && rel <= 1) { focusPage(rel < .5 ? "l" : "r"); lastTap.t = 0; return; }
+    }
+    if (S.z > 1.01) return;
+    // edge taps flip immediately; centre taps wait for possible double-tap
     if (rel > .78 || x > r.width * .86) { next(); lastTap.t = 0; }
     else if (rel < .22 || x < r.width * .14) { prev(); lastTap.t = 0; }
+  }
+
+  let focusHinted = false;
+  function focusPage(side) {
+    const [l, r] = view(S.cur);
+    if (side === "l" && !l) side = "r";
+    if (side === "r" && !r) side = "l";
+    const W = stage.clientWidth, H = stage.clientHeight;
+    // fill the screen width with one page (capped so it stays comfortable to read)
+    const z = clamp(Math.min((W * 0.94) / S.pw, 2.2), 1.2, 4);
+    const px = (side === "r" ? S.pw : 0) + bookShift(S.cur); // page left edge inside the zoomer
+    S.z = z;
+    S.tx = W / 2 - S.ox - z * (px + S.pw / 2);
+    S.ty = 12 - S.oy; // start at the top of the page
+    clampPan();
+    applyZoom(true);
+    if (!focusHinted) {
+      focusHinted = true;
+      toast(isTouch ? "Drag to read · tap again for two pages" : "Scroll to read · click again for two pages", 2600);
+    }
   }
 
   // wheel / trackpad
