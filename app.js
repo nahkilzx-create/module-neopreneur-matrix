@@ -162,87 +162,159 @@
     preloadAround(S.cur);
   }
 
-  /* ---------------- flip animation ---------------- */
+  /* ---------------- realistic page curl ----------------
+     The turning page folds along the perpendicular bisector of its corner C and the
+     pointer M (classic paper-fold geometry). The part beyond the fold is reflected over the
+     fold line and shows the back of the sheet (the next page), with shadows along the fold.
+     Geometry is computed in a "frame" where the spine is x=0 and the outer edge is x=w. */
+  const curl = document.createElement("div"); curl.className = "curl"; curl.setAttribute("aria-hidden", "true");
+  curl.innerHTML = '<div class="c-under"></div><div class="c-front"><img alt="" draggable="false"><i class="c-sh"></i></div>' +
+    '<div class="c-flapwrap"><div class="c-flap"><img alt="" draggable="false"><i class="c-sh"></i></div></div>';
+  book.appendChild(curl);
+  const cUnder = $(".c-under", curl), cFront = $(".c-front", curl), cFrontSh = $(".c-front .c-sh", curl);
+  const cWrap = $(".c-flapwrap", curl), cFlap = $(".c-flap", curl), cFlapSh = $(".c-flap .c-sh", curl);
+
+  const V = (x, y) => ({ x, y });
+  const sub = (a, b) => V(a.x - b.x, a.y - b.y);
+  const dot = (a, b) => a.x * b.x + a.y * b.y;
+  const len = a => Math.hypot(a.x, a.y);
+
+  function clipHalf(poly, F, n, keepPos) { // Sutherland–Hodgman against one line
+    const f = p => dot(sub(p, F), n) * (keepPos ? 1 : -1);
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length], fa = f(a), fb = f(b);
+      if (fa >= 0) out.push(a);
+      if ((fa >= 0) !== (fb >= 0)) { const t = fa / (fa - fb); out.push(V(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)); }
+    }
+    return out;
+  }
+  const polyCSS = pts => pts.length < 3 ? "polygon(0 0, 0 0, 0 0)" : "polygon(" + pts.map(p => `${p.x.toFixed(1)}px ${p.y.toFixed(1)}px`).join(",") + ")";
+
+  // linear-gradient across a w×h box, starting at the fold point P going in unit direction u
+  function foldGradient(w, h, P, u, stops) {
+    const a = Math.atan2(u.x, -u.y) * 180 / Math.PI;
+    const L = Math.abs(w * u.x) + Math.abs(h * u.y);
+    const s0 = (P.x - (w / 2 - u.x * L / 2)) * u.x + (P.y - (h / 2 - u.y * L / 2)) * u.y;
+    return `linear-gradient(${a.toFixed(2)}deg, transparent ${s0.toFixed(1)}px, ` +
+      stops.map(([off, c]) => `${c} ${(s0 + off).toFixed(1)}px`).join(", ") + ")";
+  }
+
+  function constrainM(M, C, w, h) {
+    const Sp = V(0, C.y), Tp = V(0, C.y === 0 ? h : 0), diag = Math.hypot(w, h);
+    let d = sub(M, Sp), l = len(d);
+    if (l > w) M = V(Sp.x + d.x * w / l, Sp.y + d.y * w / l);
+    d = sub(M, Tp); l = len(d);
+    if (l > diag) M = V(Tp.x + d.x * diag / l, Tp.y + d.y * diag / l);
+    return M;
+  }
+
+  function setupCurl(A) {
+    const w = S.pw, h = S.ph;
+    A.w = w; A.h = h;
+    A.C = V(w, A.corner === "t" ? 0 : h);
+    A.flat = A.C; A.turned = V(-w, A.C.y);
+    A.P0 = A.rev ? A.turned : A.flat; A.P1 = A.rev ? A.flat : A.turned;
+    A.M = A.P0;
+    A.slotLeft = S.spread && A.side === "r" ? w : 0;
+    for (const el of [cUnder, cFront, cWrap, cFlap]) { el.style.width = w + "px"; el.style.height = h + "px"; }
+    for (const el of [cUnder, cFront, cWrap]) el.style.left = A.slotLeft + "px";
+    curl.classList.add("on");
+  }
+  const toLocal = (A, p) => A.side === "l" ? V(A.w - p.x, p.y) : p;
+  const dirLocal = (A, u) => A.side === "l" ? V(-u.x, u.y) : u;
+
+  function drawCurl() {
+    const A = S.anim; if (!A) return;
+    const { w, h, C } = A;
+    const M = A.M = constrainM(A.M, C, w, h);
+    const rect = [V(0, 0), V(w, 0), V(w, h), V(0, h)];
+    const d = sub(M, C), dist = len(d);
+    if (dist < 0.5) { // flat: nothing folded yet
+      cFront.style.clipPath = "none"; cFlap.style.clipPath = polyCSS([]);
+      cFrontSh.style.background = cFlapSh.style.background = cUnder.style.background = "none";
+      return;
+    }
+    const n = V(d.x / dist, d.y / dist), F = V((C.x + M.x) / 2, (C.y + M.y) / 2);
+    const keep = clipHalf(rect, F, n, true), fold = clipHalf(rect, F, n, false);
+    cFront.style.clipPath = polyCSS(keep.map(p => toLocal(A, p)));
+
+    // back of the sheet: image point q sits at R_fold(Mirror(q)) — a pure rotation, no mirroring
+    const Mx = p => V(w - p.x, p.y);
+    const refl = p => { const k = 2 * dot(sub(p, F), n); return V(p.x - k * n.x, p.y - k * n.y); };
+    const qToFrame = q => Mx(A.side === "l" ? V(w - q.x, q.y) : q);   // image coords -> frame point on the front
+    const T = q => toLocal(A, refl(qToFrame(q)));
+    const o = T(V(0, 0)), ex = sub(T(V(1, 0)), o), ey = sub(T(V(0, 1)), o);
+    cFlap.style.transform = `matrix(${ex.x},${ex.y},${ey.x},${ey.y},${o.x},${o.y})`;
+    const frameToQ = p => { const m = Mx(p); return A.side === "l" ? V(w - m.x, m.y) : m; };
+    cFlap.style.clipPath = polyCSS(fold.map(frameToQ));
+
+    // shadows / highlights
+    const depth = dist / 2; // fold line to corner
+    const k = clamp(depth / (0.18 * w), 0, 1) * clamp((w * 1.02 - depth) / (0.22 * w), 0, 1);
+    const Fl = toLocal(A, F);
+    const toSpine = dirLocal(A, n), toCorner = dirLocal(A, V(-n.x, -n.y));
+    cFrontSh.style.background = foldGradient(w, h, Fl, toSpine, [[0, `rgba(0,0,0,${(.2 * k).toFixed(3)})`], [Math.min(70, depth * .7), "rgba(0,0,0,0)"]]);
+    cUnder.style.background = foldGradient(w, h, Fl, toCorner, [[0, `rgba(0,0,0,${(.5 * k).toFixed(3)})`], [Math.min(170, depth * .9 + 8), "rgba(0,0,0,0)"]]);
+    const qF = frameToQ(F), q2 = frameToQ(V(F.x - n.x * 10, F.y - n.y * 10));
+    let u = sub(q2, qF); const ul = len(u) || 1; u = V(u.x / ul, u.y / ul);
+    cFlapSh.style.background = foldGradient(w, h, qF, u, [
+      [0, `rgba(0,0,0,${(.32 * k).toFixed(3)})`], [depth * .1, `rgba(0,0,0,${(.08 * k).toFixed(3)})`],
+      [depth * .32, `rgba(255,255,255,${(.22 * k).toFixed(3)})`], [depth * .6, "rgba(255,255,255,0)"],
+      [depth * 1.05, `rgba(0,0,0,${(.1 * k).toFixed(3)})`]]);
+  }
+
   function flipTo(target, opts = {}) {
     if (!target || target < 1 || target > N) return false;
     target = primary(target);
-    if (S.anim) finishAnim(true);
+    if (S.anim) finishAnim();
     if (target === S.cur) return false;
     if (S.z > 1.01) resetZoom(true);
     const fwd = target > S.cur;
     const [cl, cr] = view(S.cur), [tl, tr] = view(target);
-    const A = { fwd, from: S.cur, to: target, t: 0, dragging: !!opts.drag };
-
-    flipper.style.transition = "none";
-    flipper.style.opacity = 1;
+    const A = { fwd, from: S.cur, to: target, peek: !!opts.peek, corner: opts.corner || "b" };
     if (S.spread) {
-      if (fwd) {
-        setImg(slotR, tr);
-        setImg(fFront, cr); setImg(fBack, tl);
-        flipper.style.left = S.pw + "px"; flipper.style.transformOrigin = "0 50%";
-        cast.style.left = S.pw + "px"; cast.style.background = "linear-gradient(to right, rgba(0,0,0,.38), transparent 70%)";
-      } else {
-        setImg(slotL, tl);
-        setImg(fFront, cl); setImg(fBack, tr);
-        flipper.style.left = "0px"; flipper.style.transformOrigin = "100% 50%";
-        cast.style.left = "0px"; cast.style.background = "linear-gradient(to left, rgba(0,0,0,.38), transparent 70%)";
-      }
-      book.style.transform = `translateX(${bookShift(target)}px)`;
-      A.dur = 760;
+      A.side = fwd ? "r" : "l"; A.rev = false;
+      if (fwd) { setImg(slotR, tr); setImg(cFront, cr); setImg(cFlap, tl); }
+      else { setImg(slotL, tl); setImg(cFront, cl); setImg(cFlap, tr); }
+      if (!opts.peek) book.style.transform = `translateX(${bookShift(target)}px)`;
+      A.dur = 900;
     } else {
-      flipper.style.left = "0px"; flipper.style.transformOrigin = "0 50%";
-      cast.style.left = "0px"; cast.style.background = "linear-gradient(to right, rgba(0,0,0,.38), transparent 70%)";
-      if (fwd) { setImg(slotR, tr); setImg(fFront, cr); setImg(fBack, 0, true); }
-      else { setImg(fFront, tr); setImg(fBack, 0, true); }
-      A.dur = 620;
+      A.side = "r";
+      if (fwd) { A.rev = false; setImg(slotR, tr); setImg(cFront, cr); }
+      else { A.rev = true; setImg(cFront, tr); } // previous page comes back from the left over the current one
+      setImg(cFlap, 0, true); // single view: back of the sheet is plain paper
+      A.dur = 760;
     }
-    A.single = !S.spread;
     if (reduceMotion) A.dur = 1;
-    flipper.classList.add("on");
     S.anim = A;
-    applyT(0);
-    if (!opts.drag) runAnim(1);
-    S.cur = target; // logical page changes immediately (UI updates)
-    updateUI();
-    if (!opts.drag) playFlip();
+    setupCurl(A);
+    drawCurl();
+    if (!opts.drag && !opts.peek) runAnim(1);
+    if (!A.peek) { S.cur = target; updateUI(); }
+    if (!opts.drag && !opts.peek) playFlip();
     hideHint();
     return true;
   }
 
-  function applyT(t) {
-    const A = S.anim; if (!A) return;
-    A.t = t;
-    let ang;
-    if (A.single) ang = A.fwd ? -180 * t : -180 * (1 - t);
-    else ang = A.fwd ? -180 * t : 180 * t;
-    // slight lift for realism
-    const lift = Math.sin(t * Math.PI);
-    flipper.style.transform = `rotateY(${ang}deg) translateZ(${lift * 2}px)`;
-    const s = Math.abs(Math.sin(ang * Math.PI / 180));
-    const frontVis = Math.abs(ang) < 90;
-    fFront.querySelector(".shade").style.opacity = frontVis ? s * .9 : 0;
-    fBack.querySelector(".shade").style.opacity = frontVis ? 0 : s * .9;
-    if (A.single) {
-      // paper back fades away when flipped past the spine
-      flipper.style.opacity = Math.abs(ang) > 90 ? clamp(1 - (Math.abs(ang) - 90) / 90, 0, 1) * 1 : 1;
-      cast.style.opacity = A.fwd ? (1 - t) * .9 * s : t * .9 * s;
-    } else {
-      cast.style.opacity = frontVis ? s * .85 : 0;
-    }
-  }
+  // progress 0..1 of the current fold (0 = start state, 1 = target state)
+  function curlProgress(A) { const p = (A.C.x - A.M.x) / (2 * A.w); return clamp(A.rev ? 1 - p : p, 0, 1); }
 
   function runAnim(goal, speed = 1) {
     const A = S.anim; if (!A) return;
-    A.goal = goal; A.dragging = false;
-    const t0 = A.t, dist = Math.abs(goal - t0);
-    const dur = Math.max(140, A.dur * dist / speed);
+    A.goal = goal;
+    if (A.peek && goal === 1) { A.peek = false; S.cur = A.to; updateUI(); book.style.transform = `translateX(${bookShift(A.to)}px)`; }
+    const M0 = A.M, M1 = goal === 1 ? A.P1 : A.P0;
+    const span = Math.abs(M1.x - M0.x) / (2 * A.w);
+    const dur = Math.max(170, A.dur * Math.max(span, .15) / speed);
+    const lift = (A.corner === "t" ? 1 : -1) * A.h * 0.13 * span;
     const start = performance.now();
-    const ease = dist < .999 ? easeOut : easeInOut;
     cancelAnimationFrame(A.raf);
     const step = now => {
-      const k = clamp((now - start) / dur, 0, 1);
-      applyT(t0 + (goal - t0) * ease(k));
-      if (k < 1) A.raf = requestAnimationFrame(step);
+      const kk = clamp((now - start) / dur, 0, 1), e = span > .9 ? easeInOut(kk) : easeOut(kk);
+      A.M = V(M0.x + (M1.x - M0.x) * e, M0.y + (M1.y - M0.y) * e + lift * Math.sin(Math.PI * e));
+      drawCurl();
+      if (kk < 1) A.raf = requestAnimationFrame(step);
       else endAnim();
     };
     A.raf = requestAnimationFrame(step);
@@ -252,12 +324,18 @@
     const A = S.anim; if (!A) return;
     cancelAnimationFrame(A.raf);
     S.anim = null;
-    if (A.goal === 0) S.cur = A.from; // cancelled drag
-    flipper.classList.remove("on");
-    cast.style.opacity = 0;
+    if (A.goal === 0 && !A.peek) S.cur = A.from; // cancelled drag
+    curl.classList.remove("on");
     render();
   }
-  function finishAnim() { const A = S.anim; if (!A) return; if (A.goal === undefined) A.goal = 1; applyT(A.goal); endAnim(); }
+  function finishAnim() { const A = S.anim; if (!A) return; if (A.goal === undefined) A.goal = A.peek ? 0 : 1; endAnim(); }
+
+  // pointer (client coords) -> frame coords of the current anim
+  function clientToFrame(A, cx, cy) {
+    const r = book.getBoundingClientRect(), sc = r.height / S.ph || 1;
+    const lx = (cx - r.left) / sc - A.slotLeft, ly = (cy - r.top) / sc;
+    return A.side === "l" ? V(A.w - lx, ly) : V(lx, ly);
+  }
 
   const next = () => { const n = nextOf(S.cur); n ? flipTo(n) : bump(1); };
   const prev = () => { const p = prevOf(S.cur); p ? flipTo(p) : bump(-1); };
@@ -335,10 +413,7 @@
     G = { type: "pending", x0: e.clientX, y0: e.clientY, t0: performance.now(), tx0: S.tx, ty0: S.ty, samples: [{ x: e.clientX, t: performance.now() }] };
   });
   stage.addEventListener("pointermove", e => {
-    if (!ptrs.has(e.pointerId)) {
-      // desktop hover: hint page corner
-      return;
-    }
+    if (!ptrs.has(e.pointerId)) { hoverPeek(e); return; }
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (!G) return;
     if (G.type === "pinch" && ptrs.size >= 2) {
@@ -359,10 +434,16 @@
     if (G.type === "pending") {
       if (Math.hypot(dx, dy) < 8) return;
       if (S.z > 1.01) { G.type = "pan"; stage.classList.add("grabbing"); }
-      else if (Math.abs(dx) > Math.abs(dy) * .8) {
+      else if (S.anim && S.anim.peek) {
+        const A = S.anim; A.peek = false; S.cur = A.to; updateUI(); book.style.transform = `translateX(${bookShift(A.to)}px)`;
+        G.type = "drag"; G.dir = A.fwd ? 1 : -1; G.M0 = A.M; G.f0 = clientToFrame(A, G.x0, G.y0);
+      } else if (Math.abs(dx) > Math.abs(dy) * .8) {
         const target = dx < 0 ? nextOf(S.cur) : prevOf(S.cur);
-        if (target && flipTo(target, { drag: true })) { G.type = "drag"; G.dir = dx < 0 ? 1 : -1; }
-        else { G.type = "edge"; }
+        const br = book.getBoundingClientRect();
+        const corner = (G.y0 - br.top) / (br.height || 1) < .5 ? "t" : "b";
+        if (target && flipTo(target, { drag: true, corner })) {
+          G.type = "drag"; G.dir = dx < 0 ? 1 : -1; G.M0 = S.anim.P0; G.f0 = clientToFrame(S.anim, G.x0, G.y0);
+        } else { G.type = "edge"; }
       } else G.type = "none";
     }
     if (G.type === "pan") {
@@ -371,8 +452,9 @@
       zoomer.classList.remove("anim");
       zoomer.style.transform = `translate(${S.tx}px, ${S.ty}px) scale(${S.z})`;
     } else if (G.type === "drag" && S.anim) {
-      const span = S.spread ? S.pw * 1.4 : S.pw * 1.1;
-      applyT(clamp((-G.dir * dx) / span, 0, 1));
+      const A = S.anim, f = clientToFrame(A, e.clientX, e.clientY);
+      A.M = V(G.M0.x + (f.x - G.f0.x) * 1.15, G.M0.y + (f.y - G.f0.y) * 1.15);
+      drawCurl();
     } else if (G.type === "edge") {
       book.style.translate = `${dx * .15}px`;
     }
@@ -395,7 +477,7 @@
       const v = (b.x - a.x) / Math.max(1, b.t - a.t); // px/ms
       const fling = -G.dir * v > .35;
       const back = -G.dir * v < -.35;
-      const done = !back && (S.anim.t > .33 || fling);
+      const done = !back && (curlProgress(S.anim) > .3 || fling);
       if (done) playFlip();
       runAnim(done ? 1 : 0, fling ? 1.6 : 1);
     } else if (G.type === "edge") {
@@ -409,9 +491,34 @@
     G = null;
   };
   stage.addEventListener("pointerup", endPtr);
+  stage.addEventListener("pointerleave", e => { if (e.pointerType === "mouse" && S.anim && S.anim.peek && !S.anim.leaving) { S.anim.leaving = true; runAnim(0); } });
+
+  // desktop: hovering near an outer page corner lifts it a little (like reaching for the page)
+  function hoverPeek(e) {
+    if (e.pointerType !== "mouse" || S.z > 1.01 || S.mode !== "flip" || G) return;
+    const br = book.getBoundingClientRect(), sc = br.height / S.ph || 1;
+    const bx = (e.clientX - br.left) / sc, by = (e.clientY - br.top) / sc;
+    const bw = S.spread ? S.pw * 2 : S.pw, zone = Math.max(46, S.pw * 0.15);
+    const nearY = by > -10 && by < S.ph + 10 && (by < zone || by > S.ph - zone);
+    const [l, r] = view(S.cur);
+    let want = null;
+    if (nearY && bx > bw - zone && bx < bw + 14 && r && nextOf(S.cur)) want = { dir: 1, corner: by < S.ph / 2 ? "t" : "b" };
+    else if (nearY && S.spread && bx < zone && bx > -14 && l && prevOf(S.cur)) want = { dir: -1, corner: by < S.ph / 2 ? "t" : "b" };
+    const A = S.anim;
+    if (A && A.peek && !A.leaving) {
+      if (!want || (want.dir === 1) !== A.fwd || want.corner !== A.corner) { A.leaving = true; runAnim(0); return; }
+      const f = clientToFrame(A, e.clientX, e.clientY);
+      A.M = V(Math.min(f.x, A.w - 6), A.corner === "t" ? Math.max(f.y, 6) : Math.min(f.y, A.h - 6));
+      drawCurl();
+    } else if (!A && want) {
+      flipTo(want.dir === 1 ? nextOf(S.cur) : prevOf(S.cur), { peek: true, corner: want.corner });
+      if (S.anim) { S.anim.M = V(S.anim.w - 26, S.anim.corner === "t" ? 20 : S.anim.h - 20); drawCurl(); }
+    }
+  }
   stage.addEventListener("pointercancel", e => { if (G && G.type === "drag" && S.anim) runAnim(0); book.style.translate = ""; endPtr(e); });
 
   function handleTap(e) {
+    if (S.anim && S.anim.peek) { playFlip(); runAnim(1); lastTap.t = 0; return; }
     const r = stage.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
     const now = performance.now();
@@ -801,6 +908,7 @@
       sound: () => { S.sound = !S.sound; store.set("sound", S.sound); toast(S.sound ? "Flip sound on" : "Flip sound off"); if (S.sound) playFlip(); },
       offline: saveOffline,
       keys: () => openDialog(dlg("#dlgKeys")),
+      credit: () => openDialog(dlg("#dlgCredit")),
     })[act]?.();
   });
 

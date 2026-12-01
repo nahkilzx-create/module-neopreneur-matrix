@@ -179,6 +179,7 @@
     <button role="menuitem" data-act="layout"><svg><use href="#i-grid"/></svg><span id="mLayoutTxt">Layout: Auto</span></button>
     <button role="menuitem" data-act="sound"><svg><use href="#i-sound"/></svg><span id="mSoundTxt">Flip sound: On</span></button>
     <button role="menuitem" data-act="offline"><svg><use href="#i-offline"/></svg>Save for offline</button>
+    <button role="menuitem" data-act="credit" class="mi-24"><span class="mark24 sm"><span>24</span></span>About the designer</button>
     <button role="menuitem" data-act="keys" class="hide-touch"><svg><use href="#i-keys"/></svg>Keyboard shortcuts</button>
   </div>
 
@@ -229,6 +230,24 @@
         <dt>P</dt><dd>Print</dd>
       </dl>
       <div class="dlg-act"><button value="ok" class="pill solid">OK</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="dlg dlg-credit" id="dlgCredit" aria-labelledby="crName">
+    <form method="dialog">
+      <div class="cr-hero">
+        <span class="cr-24">24</span>
+        <div class="cr-photo"><img src="icons/designer.webp" alt="Isma Azilkhan" width="560" height="700" loading="lazy"></div>
+      </div>
+      <div class="cr-body">
+        <p class="cr-eyebrow">Designed &amp; created by</p>
+        <h3 class="cr-name" id="crName">ISMA AZILKHAN</h3>
+        <p class="cr-role">E-Book Designer &amp; Creator</p>
+        <div class="cr-line"></div>
+        <p class="cr-work">Module Neopreneur Matrix · Interactive E-Book</p>
+        <ul class="cr-tags"><li>Layout &amp; Visual Design</li><li>Flipbook Development</li><li>UI / UX</li></ul>
+      </div>
+      <div class="dlg-act"><button value="ok" class="pill solid">Close</button></div>
     </form>
   </dialog>
 
