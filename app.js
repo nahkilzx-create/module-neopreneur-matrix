@@ -283,7 +283,7 @@
       A.side = "r";
       if (fwd) { A.rev = false; setImg(slotR, tr); setImg(cFront, cr); }
       else { A.rev = true; setImg(cFront, tr); } // previous page comes back from the left over the current one
-      setImg(cFlap, 0, true); // single view: back of the sheet is plain paper
+      setImg(cFlap, fwd ? tr : cr); // back of the turning sheet shows the page it reveals, like a printed book
       A.dur = 760;
     }
     if (reduceMotion) A.dur = 1;
