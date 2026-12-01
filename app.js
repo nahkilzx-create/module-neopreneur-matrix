@@ -15,6 +15,12 @@
   const easeInOut = t => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
   const easeOut = t => 1 - Math.pow(1 - t, 3);
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Lite mode for slower phones: fewer GPU-heavy effects (blur, drop shadows, fold highlights).
+  const conn = navigator.connection || {};
+  let LITE = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3 || !!conn.saveData;
+  try { if (sessionStorage.getItem("nm-lite") === "1") LITE = true; } catch { /* ignore */ }
+  function setLite(on) { LITE = on; document.documentElement.classList.toggle("lite", on); try { sessionStorage.setItem("nm-lite", on ? "1" : "0"); } catch { /* ignore */ } }
+  if (LITE) document.documentElement.classList.add("lite");
   const isTouch = matchMedia("(hover: none)").matches;
 
   /* ---------------- state ---------------- */
@@ -70,7 +76,8 @@
   const scrub = $("#scrub"), scrubTip = $("#scrubTip");
 
   /* ---------------- image sources ---------------- */
-  const src = (n, q) => `pages/${q}/${pad(n)}.webp`;
+  let FMT = "webp"; // switched to "jpg" on browsers without WebP (iOS 13 and older)
+  const src = (n, q) => FMT === "webp" ? `pages/${q}/${pad(n)}.webp` : `pages/${q === "th" ? "thj" : "mdj"}/${pad(n)}.jpg`;
   let noHD = false;
   const wantHD = () => !noHD && S.pw * S.z * (window.devicePixelRatio || 1) > 1150;
   const loaded = new Set();
@@ -116,23 +123,41 @@
   const prevOf = p => { const [l, r] = view(p); const first = l || r; return first > 1 ? primary(first - 1) : 0; };
 
   /* ---------------- layout ---------------- */
+  // Foldables / dual-screen (Viewport Segments API): put the spine on the hinge
+  function screenSegments() {
+    const vs = window.viewport && window.viewport.segments;
+    if (!vs || vs.length !== 2) return null;
+    const r = stage.getBoundingClientRect(), a = vs[0], b = vs[1];
+    if (Math.abs(a.y - b.y) < 2) return { kind: "side", hinge: (a.x + a.width + b.x) / 2 - r.left, segW: Math.min(a.width, b.width) };
+    return { kind: "stack", topH: a.y + a.height - r.top };
+  }
+
   function computeLayout() {
-    const W = stage.clientWidth, H = stage.clientHeight;
-    const padX = S.imm ? (W < 700 ? 4 : 64) : (W < 700 ? 10 : 90), padY = S.imm ? (W < 700 ? 6 : 10) : (W < 700 ? 12 : 26);
+    let W = stage.clientWidth, H = stage.clientHeight;
+    const seg = screenSegments();
+    if (seg && seg.kind === "stack") H = Math.max(200, Math.min(H, seg.topH)); // laptop posture: book on the upper screen
+    const padX = S.imm ? (W < 700 ? 4 : 64) : (W < 700 ? 10 : 90), padY = S.imm ? (W < 700 ? 6 : 10) : (H < 420 ? 6 : W < 700 ? 12 : 26);
     // room for the floating page badge (and the host's corner badge on phones)
-    const badge = S.imm ? (W < 700 ? 40 : 0) : S.bar ? 0 : (W < 700 ? 58 : 26);
+    const badge = S.imm ? (W < 700 ? 40 : 0) : S.bar ? 0 : H < 420 ? 0 : (W < 700 ? 58 : 26);
     const aw = Math.max(100, W - padX * 2), ah = Math.max(100, H - padY * 2 - badge);
     let spread;
-    if (S.layout === "single") spread = false;
+    if (seg && seg.kind === "side") spread = true; // dual-screen book posture: one page per screen
+    else if (S.layout === "single") spread = false;
     else if (S.layout === "double") spread = true;
-    else spread = W >= 760 && W / H > 1.08 && Math.min(aw / 2, ah / RATIO) >= 230;
+    else spread = (seg && seg.kind === "side") || (W >= 760 && W / H > 1.08 && Math.min(aw / 2, ah / RATIO) >= 230);
     const pw = spread ? Math.min(aw / 2, ah / RATIO) : Math.min(aw, ah / RATIO);
     S.spread = spread;
     S.pw = Math.floor(pw); S.ph = Math.floor(pw * RATIO);
     const bw = spread ? S.pw * 2 : S.pw;
     S.ox = Math.round((W - bw) / 2); S.oy = Math.round((H - badge - S.ph) / 2);
-    Object.assign(zoomer.style, { position: "absolute", left: S.ox + "px", top: S.oy + "px", width: bw + "px", height: S.ph + "px" });
-    Object.assign(book.style, { width: bw + "px", height: S.ph + "px" });
+    if (seg && seg.kind === "side" && spread) { // book posture: each page on its own screen
+      const p2 = Math.floor(Math.min(seg.segW - 12, ah / RATIO));
+      S.pw = p2; S.ph = Math.floor(p2 * RATIO);
+      S.ox = Math.round(seg.hinge - S.pw); S.oy = Math.round((H - badge - S.ph) / 2);
+    }
+    const bwF = spread ? S.pw * 2 : S.pw;
+    Object.assign(zoomer.style, { position: "absolute", left: S.ox + "px", top: S.oy + "px", width: bwF + "px", height: S.ph + "px" });
+    Object.assign(book.style, { width: bwF + "px", height: S.ph + "px" });
     for (const el of [slotL, slotR, flipper]) { el.style.width = S.pw + "px"; el.style.height = S.ph + "px"; }
     slotR.style.left = (spread ? S.pw : 0) + "px";
     slotL.style.display = spread ? "" : "none";
@@ -189,6 +214,7 @@
     }
     return out;
   }
+  const setClip = (el, v) => { el.style.webkitClipPath = v; el.style.clipPath = v; };
   const polyCSS = pts => pts.length < 3 ? "polygon(0 0, 0 0, 0 0)" : "polygon(" + pts.map(p => `${p.x.toFixed(1)}px ${p.y.toFixed(1)}px`).join(",") + ")";
 
   // linear-gradient across a w×h box, starting at the fold point P going in unit direction u
@@ -231,13 +257,13 @@
     const rect = [V(0, 0), V(w, 0), V(w, h), V(0, h)];
     const d = sub(M, C), dist = len(d);
     if (dist < 0.5) { // flat: nothing folded yet
-      cFront.style.clipPath = "none"; cFlap.style.clipPath = polyCSS([]);
+      setClip(cFront, "none"); setClip(cFlap, polyCSS([]));
       cFrontSh.style.background = cFlapSh.style.background = cUnder.style.background = "none";
       return;
     }
     const n = V(d.x / dist, d.y / dist), F = V((C.x + M.x) / 2, (C.y + M.y) / 2);
     const keep = clipHalf(rect, F, n, true), fold = clipHalf(rect, F, n, false);
-    cFront.style.clipPath = polyCSS(keep.map(p => toLocal(A, p)));
+    setClip(cFront, polyCSS(keep.map(p => toLocal(A, p))));
 
     // back of the sheet: image point q sits at R_fold(Mirror(q)) — a pure rotation, no mirroring
     const Mx = p => V(w - p.x, p.y);
@@ -247,13 +273,18 @@
     const o = T(V(0, 0)), ex = sub(T(V(1, 0)), o), ey = sub(T(V(0, 1)), o);
     cFlap.style.transform = `matrix(${ex.x},${ex.y},${ey.x},${ey.y},${o.x},${o.y})`;
     const frameToQ = p => { const m = Mx(p); return A.side === "l" ? V(w - m.x, m.y) : m; };
-    cFlap.style.clipPath = polyCSS(fold.map(frameToQ));
+    setClip(cFlap, polyCSS(fold.map(frameToQ)));
 
     // shadows / highlights
     const depth = dist / 2; // fold line to corner
     const k = clamp(depth / (0.18 * w), 0, 1) * clamp((w * 1.02 - depth) / (0.22 * w), 0, 1);
     const Fl = toLocal(A, F);
     const toSpine = dirLocal(A, n), toCorner = dirLocal(A, V(-n.x, -n.y));
+    if (LITE) {
+      cFrontSh.style.background = cFlapSh.style.background = "none";
+      cUnder.style.background = foldGradient(w, h, Fl, toCorner, [[0, `rgba(0,0,0,${(.4 * k).toFixed(3)})`], [Math.min(120, depth * .7 + 8), "rgba(0,0,0,0)"]]);
+      return;
+    }
     cFrontSh.style.background = foldGradient(w, h, Fl, toSpine, [[0, `rgba(0,0,0,${(.2 * k).toFixed(3)})`], [Math.min(70, depth * .7), "rgba(0,0,0,0)"]]);
     cUnder.style.background = foldGradient(w, h, Fl, toCorner, [[0, `rgba(0,0,0,${(.5 * k).toFixed(3)})`], [Math.min(170, depth * .9 + 8), "rgba(0,0,0,0)"]]);
     const qF = frameToQ(F), q2 = frameToQ(V(F.x - n.x * 10, F.y - n.y * 10));
@@ -286,6 +317,7 @@
       setImg(cFlap, fwd ? tr : cr); // back of the turning sheet shows the page it reveals, like a printed book
       A.dur = 760;
     }
+    if (LITE) A.dur *= .8;
     if (reduceMotion) A.dur = 1;
     S.anim = A;
     setupCurl(A);
@@ -310,7 +342,10 @@
     const lift = (A.corner === "t" ? 1 : -1) * A.h * 0.13 * span;
     const start = performance.now();
     cancelAnimationFrame(A.raf);
+    let last = start, slow = 0, frames = 0;
     const step = now => {
+      frames++; if (now - last > 34) slow++; last = now;
+      if (!LITE && frames > 12 && slow / frames > .35) setLite(true); // device can't keep up: drop heavy effects
       const kk = clamp((now - start) / dur, 0, 1), e = span > .9 ? easeInOut(kk) : easeOut(kk);
       A.M = V(M0.x + (M1.x - M0.x) * e, M0.y + (M1.y - M0.y) * e + lift * Math.sin(Math.PI * e));
       drawCurl();
@@ -535,9 +570,10 @@
     const rel = (x - bx) / bw;
     // Two-page view: tapping a page focuses it (zooms so it reads like a single page);
     // tapping again returns to the two-page spread.
-    if (S.spread) {
+    const wideSingle = !S.spread && S.pw * 1.5 < r.width; // e.g. phone in landscape
+    if (S.spread || wideSingle) {
       if (S.z > 1.01) { resetZoom(true); lastTap.t = 0; return; }
-      if (rel >= 0 && rel <= 1) { focusPage(rel < .5 ? "l" : "r"); lastTap.t = 0; return; }
+      if (rel >= 0 && rel <= 1) { focusPage(S.spread && rel < .5 ? "l" : "r"); lastTap.t = 0; return; }
     }
     if (S.z > 1.01) return;
     // edge taps flip immediately; centre taps wait for possible double-tap
@@ -553,7 +589,7 @@
     const W = stage.clientWidth, H = stage.clientHeight;
     // fill the screen width with one page (capped so it stays comfortable to read)
     const z = clamp(Math.min((W * 0.94) / S.pw, 2.2), 1.2, 4);
-    const px = (side === "r" ? S.pw : 0) + bookShift(S.cur); // page left edge inside the zoomer
+    const px = (S.spread && side === "r" ? S.pw : 0) + bookShift(S.cur); // page left edge inside the zoomer
     S.z = z;
     S.tx = W / 2 - S.ox - z * (px + S.pw / 2);
     S.ty = 12 - S.oy; // start at the top of the page
@@ -561,7 +597,7 @@
     applyZoom(true);
     if (!focusHinted) {
       focusHinted = true;
-      toast(isTouch ? "Drag to read · tap again for two pages" : "Scroll to read · click again for two pages", 2600);
+      toast(isTouch ? "Drag to read · tap again to zoom out" : "Scroll to read · click again to zoom out", 2600);
     }
   }
 
@@ -819,7 +855,17 @@
 
   /* ---------------- dialogs ---------------- */
   const dlg = id => $(id);
-  function openDialog(d) { closeMenu(); if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", ""); }
+  function openDialog(d) {
+    closeMenu();
+    if (typeof d.showModal === "function") { d.showModal(); return; }
+    // very old browsers: emulate <dialog>
+    d.setAttribute("open", ""); d.classList.add("dlg-fallback");
+    if (!d._fb) {
+      d._fb = true;
+      d.close = v => { d.removeAttribute("open"); if (v !== undefined) d.returnValue = v; d.dispatchEvent(new Event("close")); };
+      d.addEventListener("submit", e => { e.preventDefault(); const b = document.activeElement; d.close(b && b.value ? b.value : ""); });
+    }
+  }
   // go to page
   function openGo() { const d = dlg("#dlgGo"); $("#goInput").value = ""; $("#goInput").max = N; openDialog(d); setTimeout(() => $("#goInput").focus(), 50); }
   $("#pageNo").addEventListener("click", openGo);
@@ -894,7 +940,7 @@
     const b = e.target.closest("[data-act]"); if (!b) { if (e.target.closest("a")) closeMenu(); return; }
     const act = b.dataset.act;
     closeMenu();
-    ({
+    const fn = ({
       search: () => openPanel("search"),
       mark: toggleMark,
       zoomin: () => zoomBy(1.4),
@@ -909,7 +955,8 @@
       offline: saveOffline,
       keys: () => openDialog(dlg("#dlgKeys")),
       credit: () => openDialog(dlg("#dlgCredit")),
-    })[act]?.();
+    })[act];
+    if (typeof fn === "function") fn();
   });
 
   function setBar(on) { S.bar = on; store.set("bar", on); app.classList.toggle("nobar", !on); if (PAGES.length) computeLayout(); }
@@ -1050,7 +1097,8 @@
   /* ---------------- resize ---------------- */
   let rT;
   const onResize = () => { clearTimeout(rT); rT = setTimeout(() => { if (S.anim) finishAnim(); if (S.mode === "flip") computeLayout(); }, 80); };
-  new ResizeObserver(onResize).observe(stage);
+  if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage); else window.addEventListener("resize", onResize);
+  ["(horizontal-viewport-segments: 2)", "(vertical-viewport-segments: 2)"].forEach(q => { try { const m = matchMedia(q); m.addEventListener ? m.addEventListener("change", onResize) : m.addListener(onResize); } catch { /* unsupported */ } });
   window.addEventListener("orientationchange", onResize);
   window.addEventListener("hashchange", () => { const p = hashPage(); if (p && p !== S.cur) goTo(p); });
   function hashPage() { const m = location.hash.match(/p=?(\d+)/i) || location.hash.match(/^#(\d+)$/); return m ? clamp(+m[1], 1, N) : 0; }
@@ -1058,6 +1106,10 @@
   /* ---------------- boot ---------------- */
   async function boot() {
     const bar = $(".loader i");
+    const webpOK = await new Promise(res => { const i = new Image(); i.onload = () => res(i.width > 0); i.onerror = () => res(false); i.src = "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="; });
+    const qs = new URLSearchParams(location.search); // test switches: ?nowebp=1 ?lite=1
+    if (!webpOK || qs.get("nowebp") === "1") { FMT = "jpg"; noHD = true; document.documentElement.classList.add("no-webp"); }
+    if (qs.get("lite") === "1") setLite(true);
     bar.style.width = "25%";
     try {
       const r = await fetch("data/pages.json");
